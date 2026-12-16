@@ -21,5 +21,8 @@ docker-compose.override.yml
 docker-compose.local.yml
 docker-compose.*.local.yml
 
+# local docs
+docs/local/
+
 # ide
 .vscode

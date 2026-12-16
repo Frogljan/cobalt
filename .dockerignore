@@ -18,6 +18,9 @@ cookies.json
 docker-compose.yml
 docker-compose.*.yml
 
+# local docs
+docs/local/
+
 # git
 .git
 
