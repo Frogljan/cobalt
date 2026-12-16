@@ -9,10 +9,17 @@ COPY . /app
 RUN corepack enable
 RUN apk add --no-cache python3 alpine-sdk
 
+# Supply-chain hardening: block all npm lifecycle scripts by default,
+# then rebuild ONLY isolated-vm (the single required native C++ addon).
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
-    pnpm install --prod --frozen-lockfile
+    pnpm install --filter @imput/cobalt-api... --prod --frozen-lockfile --ignore-scripts
 
-RUN pnpm deploy --filter=@imput/cobalt-api --prod /prod/api
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
+    pnpm deploy --filter=@imput/cobalt-api --prod --ignore-scripts /prod/api
+
+RUN pnpm --dir /prod/api rebuild isolated-vm \
+    && cd /prod/api \
+    && node -e "import('isolated-vm').then(m => { const i = new m.default.Isolate(); i.dispose(); console.log('isolated-vm OK'); })"
 
 FROM base AS api
 WORKDIR /app

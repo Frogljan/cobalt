@@ -23,7 +23,7 @@ jobs:
           node-version: 'lts/*'
       - uses: pnpm/action-setup@v4
       - id: checkServices
-        run: pnpm i --frozen-lockfile && echo "service_list=$(node api/src/util/test get-services)" >> "$GITHUB_OUTPUT"
+        run: pnpm i --filter @imput/cobalt-api... --frozen-lockfile --ignore-scripts && echo "service_list=$(node api/src/util/test get-services)" >> "$GITHUB_OUTPUT"
 
   test-services:
     needs: check-services
@@ -39,8 +39,9 @@ jobs:
         with:
           node-version: 'lts/*'
       - uses: pnpm/action-setup@v4
-      - run: pnpm i --frozen-lockfile
+      - run: pnpm i --filter @imput/cobalt-api... --frozen-lockfile --ignore-scripts && pnpm --filter @imput/cobalt-api rebuild isolated-vm
       - run: node api/src/util/test run-tests-for ${{ matrix.service }}
         env:
+          USE_SYSTEM_FFMPEG: "1"
           HTTP_PROXY: ${{ secrets.API_EXTERNAL_PROXY }}
           TEST_IGNORE_SERVICES: ${{ vars.TEST_IGNORE_SERVICES }}

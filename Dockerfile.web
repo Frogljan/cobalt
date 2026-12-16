@@ -7,8 +7,9 @@ COPY . /app
 
 RUN corepack enable
 
+# Supply-chain hardening: block all npm lifecycle scripts during web build
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
-    pnpm install --filter @imput/cobalt-web... --frozen-lockfile
+    pnpm install --filter @imput/cobalt-web... --frozen-lockfile --ignore-scripts
 
 ARG WEB_HOST=
 ARG COBALT_GIT_COMMIT=unknown
