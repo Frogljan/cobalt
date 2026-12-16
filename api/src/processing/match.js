@@ -30,9 +30,11 @@ import facebook from "./services/facebook.js";
 import bluesky from "./services/bluesky.js";
 import newgrounds from "./services/newgrounds.js";
 
+const MAX_RETRY_AMOUNT = 3;
+
 let freebind;
 
-export default async function({ host, patternMatch, params, authType }) {
+export default async function match({ host, patternMatch, params, authType, retryCount = 0 }) {
     const { url } = params;
     assert(url instanceof URL);
     let dispatcher, requestIP;
@@ -43,7 +45,10 @@ export default async function({ host, patternMatch, params, authType }) {
         }
 
         requestIP = freebind.ip.random(env.freebindCIDR);
-        dispatcher = freebind.dispatcherFromIP(requestIP, { strict: false });
+        dispatcher = freebind.dispatcherFromIP(requestIP, {
+            strict: false,
+            maxHeaderSize: env.httpMaxHeaderSize,
+        });
     }
 
     try {
@@ -112,7 +117,8 @@ export default async function({ host, patternMatch, params, authType }) {
             case "youtube":
                 let fetchInfo = {
                     dispatcher,
-                    id: patternMatch.id.slice(0, 11),
+                    id: patternMatch.id?.slice(0, 11),
+                    postId: patternMatch.postId,
                     quality: params.videoQuality,
                     codec: params.youtubeVideoCodec,
                     container: params.youtubeVideoContainer,
@@ -121,6 +127,8 @@ export default async function({ host, patternMatch, params, authType }) {
                     dubLang: params.youtubeDubLang,
                     youtubeHLS,
                     subtitleLang,
+                    alwaysProxy: params.alwaysProxy,
+                    requestIP,
                 }
 
                 if (url.hostname === "music.youtube.com" || isAudioOnly) {
@@ -284,6 +292,10 @@ export default async function({ host, patternMatch, params, authType }) {
         }
 
         if (r.error) {
+            if (r.retry && ++retryCount < MAX_RETRY_AMOUNT) {
+                return await match({ host, patternMatch, params, authType, retryCount });
+            }
+
             let context;
             switch(r.error) {
                 case "content.too_long":
@@ -327,7 +339,7 @@ export default async function({ host, patternMatch, params, authType }) {
             disableMetadata: params.disableMetadata,
             filenameStyle: params.filenameStyle,
             convertGif: params.convertGif,
-            requestIP,
+            requestIP: r.requestIP ?? requestIP,
             audioBitrate: params.audioBitrate,
             alwaysProxy: params.alwaysProxy || localProcessing === "forced",
             localProcessing,

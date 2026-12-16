@@ -103,6 +103,7 @@ export default function({
                 case "twitter":
                 case "snapchat":
                 case "bsky":
+                case "youtube":
                     params = { picker: r.picker };
                     break;
 
@@ -173,9 +174,13 @@ export default function({
 
                 case "vk":
                 case "tiktok":
-                    params = {
-                        type: r.subtitles ? "remux" : "proxy"
-                    };
+                    if (Array.isArray(r.urls)) {
+                        params = { type: "merge" };
+                    } else if (r.subtitles) {
+                        params = { type: "remux" };
+                    } else {
+                        params = { type: "proxy" };
+                    }
                     break;
 
                 case "ok":
