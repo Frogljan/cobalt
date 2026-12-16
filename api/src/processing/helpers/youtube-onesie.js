@@ -84,11 +84,11 @@ const encryptRequest = async (clientKey, data) => {
     return { encrypted, hmac, iv };
 };
 
-const encodeOnesieRequest = async (payload, customFetch) => {
+const encodeOnesieRequest = async (payload, customFetch, apiKey) => {
     const hotConfig = await getOnesieHotConfig(customFetch);
 
     const innertubeRequest = OnesieInnertubeRequest.encode({
-        url: 'https://youtubei.googleapis.com/youtubei/v1/player?key=AIzaSyDCU8hByM-4DrUqRUYnGn-3llEO78bcxq8',
+        url: `https://youtubei.googleapis.com/youtubei/v1/player?key=${encodeURIComponent(apiKey)}`,
         headers: Object.entries({
             "Content-Type": "application/json",
             "User-Agent": payload.context.client.userAgent,
@@ -202,7 +202,7 @@ export const getBasicInfo = async (yt, payload) => {
     payload = await adjustPayload(yt, payload);
 
     const customFetch = yt.session.http.fetch_function;
-    const { onesieRequest, baseUrl } = await encodeOnesieRequest(payload, customFetch);
+    const { onesieRequest, baseUrl } = await encodeOnesieRequest(payload, customFetch, yt.session.api_key);
     const encodedVideoId = encodeVideoId(payload.videoId);
 
     let gvUrl;
