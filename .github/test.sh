@@ -41,6 +41,7 @@ test_api() {
 setup_api() {
     export API_PORT=3000
     export API_URL=http://localhost:3000
+    export USE_SYSTEM_FFMPEG=1
     timeout 10 pnpm run --prefix api start &
     API_PID=$!
 }
@@ -51,14 +52,16 @@ setup_web() {
 }
 
 cd "$(git rev-parse --show-toplevel)"
-pnpm install --frozen-lockfile
 
 if [ "$1" = "api" ]; then
+    pnpm install --filter @imput/cobalt-api... --frozen-lockfile --ignore-scripts
+    pnpm --filter @imput/cobalt-api rebuild isolated-vm
     setup_api
     test_api
     [ "$API_PID" != "" ] \
         && kill "$API_PID"
 elif [ "$1" = "web" ]; then
+    pnpm install --filter @imput/cobalt-web... --frozen-lockfile --ignore-scripts
     setup_web
 else
     echo "usage: $0 <api/web>" >&2
