@@ -25,7 +25,11 @@ ENV COBALT_GIT_REMOTE=${COBALT_GIT_REMOTE}
 
 RUN pnpm --filter @imput/cobalt-web build \
     && sed 's/\r$//' /app/docker/web-entrypoint.sh > /tmp/40-cobalt-api-url.sh \
-    && chmod 0755 /tmp/40-cobalt-api-url.sh
+    && chmod 0755 /tmp/40-cobalt-api-url.sh \
+    && sh -n /tmp/40-cobalt-api-url.sh \
+    && TEMPLATE_DIR=/app/web/build RUNTIME_DIR=/tmp/test-web-html WEB_DEFAULT_API="http://cobalt-api.example:9000/" /tmp/40-cobalt-api-url.sh \
+    && grep -rqF "http://cobalt-api.example:9000" /tmp/test-web-html/_app \
+    && rm -rf /tmp/test-web-html
 
 FROM ghcr.io/nginx/nginx-unprivileged:1.27-alpine AS web
 

@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-TEMPLATE_DIR="/usr/share/nginx/html-template"
-RUNTIME_DIR="/tmp/web-html"
+TEMPLATE_DIR="${TEMPLATE_DIR:-/usr/share/nginx/html-template}"
+RUNTIME_DIR="${RUNTIME_DIR:-/tmp/web-html}"
 PLACEHOLDER="https://cobalt-api-placeholder.invalid"
 
 RAW_API_URL="${WEB_DEFAULT_API:-http://localhost:9000}"
@@ -19,8 +19,8 @@ esac
 # Strip trailing slash so URL joins cleanly regardless of user input
 API_URL="${RAW_API_URL%/}"
 
-# Strict allowlist: http(s) URL without quotes, backticks, backslashes, ampersands, pipes, spaces, or control chars
-if ! printf '%s\n' "$API_URL" | grep -Eq '^https?://[A-Za-z0-9._~:/?#\[\]@!$()*+,;=%-]+$'; then
+# Strict POSIX ERE allowlist (BusyBox-compatible: ']' must be first, '-' must be last, no backslash escapes inside [...])
+if ! printf '%s\n' "$API_URL" | grep -Eq '^https?://[]A-Za-z0-9._~:/?#@!$()*+,;=%[-]+$'; then
     echo "ERROR: WEB_DEFAULT_API is not a valid safe http(s) URL" >&2
     exit 1
 fi
@@ -33,7 +33,7 @@ mkdir -p "$RUNTIME_DIR"
 for entry in "$TEMPLATE_DIR"/*; do
     name="$(basename "$entry")"
     if [ "$name" = "_app" ]; then
-        cp -a "$entry" "$RUNTIME_DIR/_app"
+        cp -r "$entry" "$RUNTIME_DIR/_app"
     else
         ln -s "$entry" "$RUNTIME_DIR/$name"
     fi
