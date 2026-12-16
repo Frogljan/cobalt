@@ -16,6 +16,10 @@ cookies.json
 
 # docker
 docker-compose.yml
+docker-compose.*.yml
+
+# git
+.git
 
 # ide
 .vscode

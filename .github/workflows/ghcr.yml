@@ -1,0 +1,148 @@
+name: Build and publish GHCR images
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - "api/**"
+      - "web/**"
+      - "packages/**"
+      - "docker/**"
+      - "Dockerfile"
+      - "Dockerfile.web"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/ghcr.yml"
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Production dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: pnpm/action-setup@v4
+      - name: Audit production dependencies
+        run: pnpm audit --prod --audit-level=high
+
+  build-api:
+    name: Build and push cobalt-api
+    needs: audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Get build metadata
+        id: build-meta
+        env:
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: |
+          echo "commit_short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          echo "version=$(jq -r .version api/package.json)" >> "$GITHUB_OUTPUT"
+          echo "owner=$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ steps.build-meta.outputs.owner }}/cobalt-api
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+            type=raw,value=${{ steps.build-meta.outputs.version }},enable={{is_default_branch}}
+
+      - name: Build and push cobalt-api
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            COBALT_GIT_COMMIT=${{ steps.build-meta.outputs.commit_short }}
+            COBALT_GIT_BRANCH=${{ github.ref_name }}
+            COBALT_GIT_REMOTE=${{ github.repository }}
+          cache-from: type=gha,scope=cobalt-api
+          cache-to: type=gha,mode=max,scope=cobalt-api
+
+  build-web:
+    name: Build and push cobalt-web
+    needs: audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Get build metadata
+        id: build-meta
+        env:
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: |
+          echo "commit_short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          echo "version=$(jq -r .version web/package.json)" >> "$GITHUB_OUTPUT"
+          echo "owner=$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ steps.build-meta.outputs.owner }}/cobalt-web
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+            type=raw,value=${{ steps.build-meta.outputs.version }},enable={{is_default_branch}}
+
+      - name: Build and push cobalt-web
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.web
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            COBALT_GIT_COMMIT=${{ steps.build-meta.outputs.commit_short }}
+            COBALT_GIT_BRANCH=${{ github.ref_name }}
+            COBALT_GIT_REMOTE=${{ github.repository }}
+          cache-from: type=gha,scope=cobalt-web
+          cache-to: type=gha,mode=max,scope=cobalt-web

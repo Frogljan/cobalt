@@ -1,0 +1,40 @@
+FROM --platform=$BUILDPLATFORM node:24-alpine AS build
+ENV PNPM_HOME="/pnpm"
+ENV PATH="$PNPM_HOME:$PATH"
+
+WORKDIR /app
+COPY . /app
+
+RUN corepack enable
+
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
+    pnpm install --filter @imput/cobalt-web... --frozen-lockfile
+
+ARG WEB_HOST=
+ARG COBALT_GIT_COMMIT=unknown
+ARG COBALT_GIT_BRANCH=main
+ARG COBALT_GIT_REMOTE=unknown
+
+# Neutral placeholder replaced at container startup by docker/web-entrypoint.sh
+ENV WEB_DEFAULT_API=https://cobalt-api-placeholder.invalid
+ENV WEB_HOST=${WEB_HOST}
+ENV COBALT_GIT_COMMIT=${COBALT_GIT_COMMIT}
+ENV COBALT_GIT_BRANCH=${COBALT_GIT_BRANCH}
+ENV COBALT_GIT_REMOTE=${COBALT_GIT_REMOTE}
+
+RUN pnpm --filter @imput/cobalt-web build \
+    && sed 's/\r$//' /app/docker/web-entrypoint.sh > /tmp/40-cobalt-api-url.sh \
+    && chmod 0755 /tmp/40-cobalt-api-url.sh
+
+FROM nginxinc/nginx-unprivileged:1.27-alpine AS web
+
+COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /tmp/40-cobalt-api-url.sh /docker-entrypoint.d/40-cobalt-api-url.sh
+COPY --from=build /app/web/build /usr/share/nginx/html-template
+
+ENV WEB_DEFAULT_API=http://localhost:9000
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+    CMD wget -qO- http://127.0.0.1:8080/version.json > /dev/null || exit 1
