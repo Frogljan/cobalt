@@ -109,7 +109,7 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
         }
     });
 
-    app.set('trust proxy', ['loopback', 'uniquelocal']);
+    app.set('trust proxy', env.trustProxy);
 
     app.use('/', cors({
         methods: ['GET', 'POST'],
@@ -313,6 +313,8 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
             streamInfo.range = req.headers['range'];
         }
 
+        streamInfo.method = req.method;
+
         return stream(res, streamInfo);
     });
 
@@ -339,7 +341,9 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
 
     env.subscribe(['externalProxy', 'httpProxyValues'], () => {
         // TODO: remove env.externalProxy in a future version
-        const options = {};
+        const options = {
+            maxHeaderSize: env.httpMaxHeaderSize,
+        };
         if (env.externalProxy) {
             options.httpProxy = env.externalProxy;
         }

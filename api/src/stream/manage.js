@@ -1,7 +1,7 @@
 import Store from "../store/store.js";
 
 import { nanoid } from "nanoid";
-import { randomBytes } from "crypto";
+import { randomBytes, timingSafeEqual } from "crypto";
 import { strict as assert } from "assert";
 import { setMaxListeners } from "node:events";
 
@@ -141,7 +141,10 @@ export function createInternalStream(url, obj = {}, isSubtitles) {
 
     let dispatcher = obj.dispatcher;
     if (obj.requestIP) {
-        dispatcher = freebind?.dispatcherFromIP(obj.requestIP, { strict: false })
+        dispatcher = freebind?.dispatcherFromIP(obj.requestIP, {
+            strict: false,
+            maxHeaderSize: env.httpMaxHeaderSize,
+        });
     }
 
     const streamID = nanoid();
@@ -287,9 +290,13 @@ function wrapStream(streamInfo) {
 export async function verifyStream(id, hmac, exp, secret, iv) {
     try {
         const ghmac = hashHmac(`${id},${exp},${iv},${secret}`, 'stream').toString('base64url');
-        const cache = await streamCache.get(id.toString());
+        const ghmacBuf = Buffer.from(ghmac);
+        const hmacBuf = Buffer.from(String(hmac));
+        if (ghmacBuf.length !== hmacBuf.length || !timingSafeEqual(ghmacBuf, hmacBuf)) {
+            return { status: 401 };
+        }
 
-        if (ghmac !== String(hmac)) return { status: 401 };
+        const cache = await streamCache.get(id.toString());
         if (!cache) return { status: 404 };
 
         const streamInfo = JSON.parse(decryptStream(cache, iv, secret));

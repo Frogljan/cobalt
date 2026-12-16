@@ -1,5 +1,5 @@
 import ffmpeg from "ffmpeg-static";
-import { spawn } from "child_process";
+import { spawn, spawnSync } from "child_process";
 import { create as contentDisposition } from "content-disposition-header";
 
 import { env } from "../config.js";
@@ -47,11 +47,34 @@ const killProcess = (p) => {
     }, 5000);
 }
 
-const getCommand = (args) => {
-    if (typeof env.processingPriority === 'number' && !isNaN(env.processingPriority)) {
-        return ['nice', ['-n', env.processingPriority.toString(), ffmpeg, ...args]]
+let extensionPickySupported;
+const supportsExtensionPicky = () => {
+    if (extensionPickySupported !== undefined) return extensionPickySupported;
+    try {
+        const ffmpegPath = env.useSystemFFmpeg ? "ffmpeg" : ffmpeg;
+        const probe = spawnSync(ffmpegPath, ["-hide_banner", "-h", "demuxer=hls"], {
+            encoding: "utf8",
+            timeout: 3000,
+        });
+        extensionPickySupported = (probe.stdout || "").includes("extension_picky");
+    } catch {
+        extensionPickySupported = false;
     }
-    return [ffmpeg, args]
+    return extensionPickySupported;
+};
+
+const inputArgs = (urls, isHLS) => {
+    const list = Array.isArray(urls) ? urls : [urls];
+    const hlsFlags = isHLS && supportsExtensionPicky() ? ['-extension_picky', '0'] : [];
+    return list.flatMap(url => [...hlsFlags, '-i', url]);
+};
+
+const getCommand = (args) => {
+    const ffmpegPath = env.useSystemFFmpeg ? "ffmpeg" : ffmpeg;
+    if (typeof env.processingPriority === 'number' && !isNaN(env.processingPriority)) {
+        return ['nice', ['-n', env.processingPriority.toString(), ffmpegPath, ...args]]
+    }
+    return [ffmpegPath, args]
 }
 
 const render = async (res, streamInfo, ffargs, estimateMultiplier) => {
@@ -64,21 +87,6 @@ const render = async (res, streamInfo, ffargs, estimateMultiplier) => {
     );
 
     try {
-        const args = [
-            '-loglevel', '-8',
-            ...ffargs,
-        ];
-
-        process = spawn(...getCommand(args), {
-            windowsHide: true,
-            stdio: [
-                'inherit', 'inherit', 'inherit',
-                'pipe'
-            ],
-        });
-
-        const [,,, muxOutput] = process.stdio;
-
         res.setHeader('Connection', 'keep-alive');
         res.setHeader('Content-Disposition', contentDisposition(streamInfo.filename));
 
@@ -86,6 +94,34 @@ const render = async (res, streamInfo, ffargs, estimateMultiplier) => {
             'Estimated-Content-Length',
             await estimateTunnelLength(streamInfo, estimateMultiplier)
         );
+
+        if (streamInfo.method === 'HEAD') {
+            urls.map(destroyInternalStream);
+            return res.status(200).end();
+        }
+
+        const args = [
+            '-loglevel', '-8',
+            '-protocol_whitelist', 'http,https,tcp,tls,pipe,crypto',
+            ...ffargs,
+        ];
+
+        const childEnv = { ...globalThis.process.env };
+        delete childEnv.http_proxy;
+        delete childEnv.https_proxy;
+        delete childEnv.HTTP_PROXY;
+        delete childEnv.HTTPS_PROXY;
+
+        process = spawn(...getCommand(args), {
+            windowsHide: true,
+            stdio: [
+                'inherit', 'inherit', 'inherit',
+                'pipe'
+            ],
+            env: childEnv,
+        });
+
+        const [,,, muxOutput] = process.stdio;
 
         pipe(muxOutput, res, shutdown);
 
@@ -99,7 +135,7 @@ const render = async (res, streamInfo, ffargs, estimateMultiplier) => {
 const remux = async (streamInfo, res) => {
     const format = streamInfo.filename.split('.').pop();
     const urls = Array.isArray(streamInfo.urls) ? streamInfo.urls : [streamInfo.urls];
-    const args = urls.flatMap(url => ['-i', url]);
+    const args = inputArgs(urls, streamInfo.isHLS);
 
     // if the stream type is merge, we expect two URLs
     if (streamInfo.type === 'merge' && urls.length !== 2) {
@@ -122,7 +158,7 @@ const remux = async (streamInfo, res) => {
     } else {
         args.push(
             '-map', '0:v:0',
-            '-map', '0:a:0'
+            '-map', '0:a:0?'
         );
     }
 
@@ -154,7 +190,7 @@ const remux = async (streamInfo, res) => {
 
 const convertAudio = async (streamInfo, res) => {
     const args = [
-        '-i', streamInfo.urls,
+        ...inputArgs(streamInfo.urls, streamInfo.isHLS),
         '-vn',
         ...(streamInfo.audioCopy ? ['-c:a', 'copy'] : ['-b:a', `${streamInfo.audioBitrate}k`]),
     ];

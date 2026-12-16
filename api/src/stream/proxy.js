@@ -1,10 +1,13 @@
 import { Agent, request } from "undici";
 import { create as contentDisposition } from "content-disposition-header";
 
+import { env } from "../config.js";
 import { destroyInternalStream } from "./manage.js";
 import { getHeaders, closeRequest, closeResponse, pipe } from "./shared.js";
 
-const defaultAgent = new Agent();
+const defaultAgent = new Agent({
+    maxHeaderSize: env.httpMaxHeaderSize,
+});
 
 export default async function (streamInfo, res) {
     const abortController = new AbortController();
@@ -19,12 +22,14 @@ export default async function (streamInfo, res) {
         res.setHeader('Content-disposition', contentDisposition(streamInfo.filename));
 
         const { body: stream, headers, statusCode } = await request(streamInfo.urls, {
+            method: streamInfo.method === 'HEAD' ? 'HEAD' : 'GET',
             headers: {
                 ...getHeaders(streamInfo.service),
+                ...(streamInfo.headers ?? {}),
                 Range: streamInfo.range
             },
             signal: abortController.signal,
-            maxRedirections: 16,
+            maxRedirections: 0,
             dispatcher: defaultAgent,
         });
 
@@ -34,6 +39,13 @@ export default async function (streamInfo, res) {
             if (headers[headerName]) {
                 res.setHeader(headerName, headers[headerName]);
             }
+        }
+
+        if (streamInfo.method === 'HEAD') {
+            stream.destroy();
+            closeRequest(abortController);
+            destroyInternalStream(streamInfo.urls);
+            return res.end();
         }
 
         pipe(stream, res, shutdown);

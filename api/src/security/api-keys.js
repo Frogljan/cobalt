@@ -208,7 +208,7 @@ export const validateAuthorization = (req) => {
     if (matchingKey.ips) {
         let addr;
         try {
-            addr = ip.parse(req.ip);
+            addr = ip.process(req.ip);
         } catch {
             return err("invalid_ip");
         }

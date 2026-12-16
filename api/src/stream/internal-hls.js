@@ -1,6 +1,7 @@
 import HLS from "hls-parser";
+import { env } from "../config.js";
 import { createInternalStream } from "./manage.js";
-import { request } from "undici";
+import { assertSafeExternalURL, isSafeExternalURL, safeRequest } from "../security/ssrf.js";
 
 function getURL(url) {
     try {
@@ -15,6 +16,10 @@ function transformObject(streamInfo, hlsObject) {
         return (object) => transformObject(streamInfo, object);
     }
 
+    if (!hlsObject?.uri) {
+        return hlsObject;
+    }
+
     let fullUrl;
     if (getURL(hlsObject.uri)) {
         fullUrl = new URL(hlsObject.uri);
@@ -22,11 +27,25 @@ function transformObject(streamInfo, hlsObject) {
         fullUrl = new URL(hlsObject.uri, streamInfo.url);
     }
 
-    if (fullUrl.hostname !== '127.0.0.1') {
+    const isOwnInternalTunnel =
+        fullUrl.protocol === "http:" &&
+        fullUrl.hostname === "127.0.0.1" &&
+        fullUrl.port === String(env.tunnelPort) &&
+        fullUrl.pathname === "/itunnel";
+
+    if (!isOwnInternalTunnel) {
+        if (!isSafeExternalURL(fullUrl)) {
+            throw new Error("Blocked unsafe HLS URI");
+        }
+
         hlsObject.uri = createInternalStream(fullUrl.toString(), streamInfo);
 
         if (hlsObject.map) {
             hlsObject.map = transformObject(streamInfo, hlsObject.map);
+        }
+
+        if (hlsObject.key?.uri) {
+            hlsObject.key = transformObject(streamInfo, hlsObject.key);
         }
     }
 
@@ -40,9 +59,19 @@ function transformMasterPlaylist(streamInfo, hlsPlaylist) {
         variant = transformObject(streamInfo, variant);
         variant.video = variant.video.map(makeInternalStream);
         variant.audio = variant.audio.map(makeInternalStream);
+        if (Array.isArray(variant.subtitles)) {
+            variant.subtitles = variant.subtitles.map(makeInternalStream);
+        }
+        if (Array.isArray(variant.closedCaptions)) {
+            variant.closedCaptions = variant.closedCaptions.map(makeInternalStream);
+        }
         return variant;
     };
     hlsPlaylist.variants = hlsPlaylist.variants.map(makeInternalVariants);
+
+    if (Array.isArray(hlsPlaylist.sessionKeyList)) {
+        hlsPlaylist.sessionKeyList = hlsPlaylist.sessionKeyList.map(makeInternalStream);
+    }
 
     return hlsPlaylist;
 }
@@ -77,7 +106,7 @@ export async function handleHlsPlaylist(streamInfo, req, res) {
 }
 
 async function getSegmentSize(url, config) {
-    const segmentResponse = await request(url, {
+    const segmentResponse = await safeRequest(url, {
         ...config,
         throwOnError: true
     });
@@ -108,9 +137,14 @@ export async function probeInternalHLSTunnel(streamInfo) {
 
     const config = { headers, dispatcher, signal, maxRedirections: 16 };
 
-    const manifestResponse = await fetch(url, config);
+    await assertSafeExternalURL(url);
+    const manifestResponse = await safeRequest(url, config);
+    if (manifestResponse.statusCode < 200 || manifestResponse.statusCode > 299) {
+        await manifestResponse.body.dump().catch(() => {});
+        return -1;
+    }
 
-    const manifest = HLS.parse(await manifestResponse.text());
+    const manifest = HLS.parse(await manifestResponse.body.text());
     if (manifest.segments.length === 0)
         return -1;
 
@@ -127,6 +161,10 @@ export async function probeInternalHLSTunnel(streamInfo) {
                 segmentUrl = new URL(randomSegment.uri);
             } else {
                 segmentUrl = new URL(randomSegment.uri, streamInfo.url);
+            }
+
+            if (!isSafeExternalURL(segmentUrl)) {
+                throw new Error("Blocked unsafe HLS segment URI");
             }
 
             const segmentSize = await getSegmentSize(segmentUrl, config) / randomSegment.duration;

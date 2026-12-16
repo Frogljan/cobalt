@@ -27,14 +27,26 @@ const readGit = (filename) => {
 }
 
 export const getCommit = async () => {
-    return (await readGit('.git/logs/HEAD'))
-            ?.split('\n')
-            ?.filter(String)
-            ?.pop()
-            ?.split(' ')[1];
+    if (process.env.COBALT_GIT_COMMIT) {
+        return process.env.COBALT_GIT_COMMIT;
+    }
+
+    try {
+        return (await readGit('.git/logs/HEAD'))
+                ?.split('\n')
+                ?.filter(String)
+                ?.pop()
+                ?.split(' ')[1];
+    } catch {
+        return 'unknown';
+    }
 }
 
 export const getBranch = async () => {
+    if (process.env.COBALT_GIT_BRANCH) {
+        return process.env.COBALT_GIT_BRANCH;
+    }
+
     if (process.env.CF_PAGES_BRANCH) {
         return process.env.CF_PAGES_BRANCH;
     }
@@ -43,30 +55,38 @@ export const getBranch = async () => {
         return process.env.WORKERS_CI_BRANCH;
     }
 
-    return (await readGit('.git/HEAD'))
-            ?.replace(/^ref: refs\/heads\//, '')
-            ?.trim();
+    try {
+        return (await readGit('.git/HEAD'))
+                ?.replace(/^ref: refs\/heads\//, '')
+                ?.trim();
+    } catch {
+        return 'unknown';
+    }
 }
 
 export const getRemote = async () => {
-    let remote = (await readGit('.git/config'))
-                    ?.split('\n')
-                    ?.find(line => line.includes('url = '))
-                    ?.split('url = ')[1];
-
-    if (remote?.startsWith('git@')) {
-        remote = remote.split(':')[1];
-    } else if (remote?.startsWith('http')) {
-        remote = new URL(remote).pathname.substring(1);
+    if (process.env.COBALT_GIT_REMOTE) {
+        return process.env.COBALT_GIT_REMOTE;
     }
 
-    remote = remote?.replace(/\.git$/, '');
+    try {
+        let remote = (await readGit('.git/config'))
+                        ?.split('\n')
+                        ?.find(line => line.includes('url = '))
+                        ?.split('url = ')[1];
 
-    if (!remote) {
-        throw 'could not parse remote';
+        if (remote?.startsWith('git@')) {
+            remote = remote.split(':')[1];
+        } else if (remote?.startsWith('http')) {
+            remote = new URL(remote).pathname.substring(1);
+        }
+
+        remote = remote?.replace(/\.git$/, '');
+
+        return remote || 'unknown';
+    } catch {
+        return 'unknown';
     }
-
-    return remote;
 }
 
 export const getVersion = async () => {

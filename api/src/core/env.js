@@ -1,3 +1,4 @@
+import http from "node:http";
 import { Constants } from "youtubei.js";
 import { services } from "../processing/service-config.js";
 import { updateEnv, canonicalEnv, env as currentEnv } from "../config.js";
@@ -37,6 +38,23 @@ const subscribe = (keys, fn) => {
         } else throw `invalid env key ${key}`;
     }
 }
+
+const parseTrustProxy = (raw) => {
+    const trimmed = raw?.trim();
+    if (!trimmed) return ['loopback', 'uniquelocal'];
+    if (trimmed.toLowerCase() === 'false') return false;
+    if (/^\d+$/.test(trimmed)) return Number(trimmed);
+    const list = trimmed.split(',').map(v => v.trim()).filter(Boolean);
+    return list.length ? list : ['loopback', 'uniquelocal'];
+};
+
+const parseMaxHeaderSize = (raw) => {
+    const parsed = raw ? parseInt(raw, 10) : NaN;
+    if (Number.isFinite(parsed) && parsed > 0) {
+        return parsed;
+    }
+    return Math.max(32768, http.maxHeaderSize);
+};
 
 export const loadEnvs = (env = process.env) => {
     const allServices = new Set(Object.keys(services));
@@ -94,6 +112,8 @@ export const loadEnvs = (env = process.env) => {
             && parseInt(env.PROCESSING_PRIORITY),
 
         externalProxy: env.API_EXTERNAL_PROXY,
+        httpMaxHeaderSize: parseMaxHeaderSize(env.HTTP_MAX_HEADER_SIZE),
+        trustProxy: parseTrustProxy(env.TRUST_PROXY),
 
         // used only for comparing against old values when envs are being updated
         httpProxyValues: httpProxyVariables.map(k => String(env[k])).join(''),
@@ -116,12 +136,15 @@ export const loadEnvs = (env = process.env) => {
         allServices,
         enabledServices,
 
+        useSystemFFmpeg: env.USE_SYSTEM_FFMPEG === "1",
+
         customInnertubeClient: env.CUSTOM_INNERTUBE_CLIENT,
         ytSessionServer: env.YOUTUBE_SESSION_SERVER,
         ytSessionReloadInterval: 300,
         ytSessionInnertubeClient: env.YOUTUBE_SESSION_INNERTUBE_CLIENT,
         ytAllowBetterAudio: env.YOUTUBE_ALLOW_BETTER_AUDIO !== "0",
         ytPlayerIds: env.YOUTUBE_PLAYER_ID?.split(',')?.map(p => p.trim()),
+        ytUseOnesie: env.YOUTUBE_USE_ONESIE === "1",
 
         // "never" | "session" | "always"
         forceLocalProcessing: env.FORCE_LOCAL_PROCESSING ?? "never",

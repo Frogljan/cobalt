@@ -34,6 +34,7 @@ const streamTunnel = (req, res) => {
         ...(streamInfo.headers || []),
         ...Object.entries(req.headers)
     ]);
+    streamInfo.method = req.method;
 
     return stream(res, { type: 'internal', data: streamInfo });
 }

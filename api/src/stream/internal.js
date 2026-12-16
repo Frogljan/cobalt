@@ -1,7 +1,7 @@
-import { request } from "undici";
 import { Readable } from "node:stream";
 import { closeRequest, getHeaders, pipe } from "./shared.js";
 import { handleHlsPlaylist, isHlsResponse, probeInternalHLSTunnel } from "./internal-hls.js";
+import { safeRequest } from "../security/ssrf.js";
 
 const CHUNK_SIZE = BigInt(8e6); // 8 MB
 const min = (a, b) => a < b ? a : b;
@@ -15,7 +15,7 @@ async function* readChunks(streamInfo, size) {
             throw new Error("controller aborted");
         }
 
-        const chunk = await request(streamInfo.url, {
+        const chunk = await safeRequest(streamInfo.url, {
             headers: {
                 ...getHeaders(streamInfo.service),
                 Range: `bytes=${read}-${read + CHUNK_SIZE}`
@@ -57,15 +57,17 @@ async function handleChunkedStream(streamInfo, res) {
     try {
         let req, attempts = 3;
         while (attempts--) {
-            req = await fetch(streamInfo.url, {
+            req = await safeRequest(streamInfo.url, {
                 headers: getHeaders(streamInfo.service),
                 method: 'HEAD',
                 dispatcher: streamInfo.dispatcher,
-                signal
+                signal,
+                maxRedirections: 8,
             });
+            await req.body.dump().catch(() => {});
 
-            streamInfo.url = req.url;
-            if (req.status === 403 && streamInfo.transplant) {
+            streamInfo.url = req.finalUrl || streamInfo.url;
+            if (req.statusCode === 403 && streamInfo.transplant) {
                 try {
                     await streamInfo.transplant(streamInfo.dispatcher);
                 } catch {
@@ -74,9 +76,13 @@ async function handleChunkedStream(streamInfo, res) {
             } else break;
         }
 
-        const size = BigInt(req.headers.get('content-length'));
+        const rawSize = req.headers['content-length'];
+        const size = rawSize && /^\d+$/.test(String(rawSize)) ? BigInt(rawSize) : 0n;
 
-        if (req.status !== 200 || !size) {
+        if (![200, 206].includes(req.statusCode) || !size) {
+            if (streamInfo.service === "youtube") {
+                globalThis.FORCE_RESET_INNERTUBE_PLAYER = true;
+            }
             return cleanup();
         }
 
@@ -92,7 +98,7 @@ async function handleChunkedStream(streamInfo, res) {
         const stream = Readable.from(generator);
 
         for (const headerName of ['content-type', 'content-length']) {
-            const headerValue = req.headers.get(headerName);
+            const headerValue = req.headers[headerName];
             if (headerValue) res.setHeader(headerName, headerValue);
         }
 
@@ -107,8 +113,11 @@ async function handleGenericStream(streamInfo, res) {
     const cleanup = () => res.end();
 
     try {
-        const fileResponse = await request(streamInfo.url, {
+        const isHead = streamInfo.method === 'HEAD';
+        const fileResponse = await safeRequest(streamInfo.url, {
+            method: isHead ? 'HEAD' : 'GET',
             headers: {
+                ...getHeaders(streamInfo.service),
                 ...Object.fromEntries(streamInfo.headers),
                 host: undefined
             },
@@ -120,19 +129,25 @@ async function handleGenericStream(streamInfo, res) {
         res.status(fileResponse.statusCode);
         fileResponse.body.on('error', () => {});
 
-        const isHls = isHlsResponse(fileResponse, streamInfo);
+        const isHls = !isHead && isHlsResponse(fileResponse, streamInfo);
 
         for (const [ name, value ] of Object.entries(fileResponse.headers)) {
-            if (!isHls || name.toLowerCase() !== 'content-length') {
+            const lower = name.toLowerCase();
+            if (lower === 'location') {
+                continue;
+            }
+            if (!isHls || lower !== 'content-length') {
                 res.setHeader(name, value);
             }
         }
 
-        if (fileResponse.statusCode < 200 || fileResponse.statusCode > 299) {
+        if (isHead || fileResponse.statusCode < 200 || fileResponse.statusCode > 299) {
+            fileResponse.body.destroy();
             return cleanup();
         }
 
         if (isHls) {
+            res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
             await handleHlsPlaylist(streamInfo, fileResponse, res);
         } else {
             pipe(fileResponse.body, res, cleanup);
@@ -166,14 +181,14 @@ export async function probeInternalTunnel(streamInfo) {
         };
 
         if (streamInfo.isHLS) {
-            return probeInternalHLSTunnel({
+            return await probeInternalHLSTunnel({
                 ...streamInfo,
                 signal,
                 headers
             });
         }
 
-        const response = await request(streamInfo.url, {
+        const response = await safeRequest(streamInfo.url, {
             method: 'HEAD',
             headers,
             dispatcher: streamInfo.dispatcher,
